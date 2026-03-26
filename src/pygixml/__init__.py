@@ -19,6 +19,7 @@ from .pygixml import (
     PygiXMLNullNodeError,
     parse_string,
     parse_file,
+    parse_buffer,
     # Parse flags
     PARSE_MINIMAL,
     PARSE_PI,
@@ -53,6 +54,7 @@ __all__ = [
     "PygiXMLNullNodeError",
     "parse_string",
     "parse_file",
+    "parse_buffer",
     # Parse flags
     "PARSE_MINIMAL",
     "PARSE_PI",

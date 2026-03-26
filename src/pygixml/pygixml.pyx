@@ -44,9 +44,11 @@ cdef extern from "pugixml.hpp" namespace "pugi":
         xml_node child(const char* name)
         xml_parse_result load_string(const char* contents, unsigned int options)
         xml_parse_result load_file(const char* path, unsigned int options)
+        xml_parse_result load_buffer(const void* contents, size_t size, unsigned int options)
         # Keep the original default-arg overloads
         xml_parse_result load_string(const char* contents)
         xml_parse_result load_file(const char* path)
+        xml_parse_result load_buffer(const void* contents, size_t size)
         void save_file(const char* path, const char* indent) except +
         void reset()
         
@@ -345,7 +347,36 @@ cdef class XMLDocument:
         if options == 0xFFFFFFFF:
             return <bool>self._doc.load_file(path_bytes)
         return <bool>self._doc.load_file(path_bytes, options)
-    
+
+    def load_buffer(self, bytes data, unsigned int options=0xFFFFFFFF):
+        """Load XML from a bytes buffer (no decoding needed).
+
+        This is the fastest way to load XML from in-memory bytes (e.g. from
+        zipfile extraction or network data). Avoids the overhead of decoding
+        bytes to a Python string that load_string() requires.
+
+        Args:
+            data (bytes): Raw XML bytes (UTF-8, UTF-16, etc. — pugixml auto-detects encoding)
+            options (int, optional): Parse flags (default: PARSE_DEFAULT).
+
+        Returns:
+            bool: True if parsing succeeded, False otherwise
+
+        Example:
+            >>> doc = pygixml.XMLDocument()
+            >>> with open('data.xml', 'rb') as f:
+            ...     success = doc.load_buffer(f.read())
+            >>> # From zipfile:
+            >>> success = doc.load_buffer(zip_container.read('file.xml'))
+            >>> # Fast parse:
+            >>> success = doc.load_buffer(raw_bytes, pygixml.PARSE_MINIMAL)
+        """
+        cdef const char* buf = data
+        cdef size_t buf_len = len(data)
+        if options == 0xFFFFFFFF:
+            return <bool>self._doc.load_buffer(buf, buf_len)
+        return <bool>self._doc.load_buffer(buf, buf_len, options)
+
     def save_file(self, str path, str indent="  "):
         """Save XML to file.
         
@@ -453,6 +484,36 @@ cdef class XMLDocument:
         cdef bytes indent_bytes = indent_str.encode('utf-8')
         cdef string s = pugi_serialize_node(self._doc.first_child(), indent_bytes)
         return s.decode('utf-8')
+
+    def to_bytes(self, indent="  "):
+        """Serialize the document to raw XML bytes (no decode overhead).
+
+        Symmetric with load_buffer() — use this when you need bytes output
+        (e.g. writing to a zipfile, sending over network, or passing to
+        another parser).
+
+        Args:
+            indent (str or int): Indentation string or number of spaces
+                                (default: two spaces)
+
+        Returns:
+            bytes: XML content as UTF-8 bytes
+
+        Example:
+            >>> doc = pygixml.parse_string('<root><item>value</item></root>')
+            >>> raw = doc.to_bytes()
+            >>> type(raw)
+            <class 'bytes'>
+        """
+        cdef str indent_str
+        if isinstance(indent, int):
+            indent_str = " " * indent
+        else:
+            indent_str = indent
+
+        cdef bytes indent_bytes = indent_str.encode('utf-8')
+        cdef string s = pugi_serialize_node(self._doc.first_child(), indent_bytes)
+        return <bytes>s
 
     def __iter__(self):
         """Iterate over all nodes in the document.
@@ -827,10 +888,39 @@ cdef class XMLNode:
         cdef string s = pugi_serialize_node(self._node, indent_bytes)
         return s.decode('utf-8')
 
+    def to_bytes(self, indent="  "):
+        """Serialize this node to raw XML bytes (no decode overhead).
+
+        Args:
+            indent (str or int): Indentation string or number of spaces
+                                (default: two spaces)
+
+        Returns:
+            bytes: XML content as UTF-8 bytes, or empty bytes for null nodes
+
+        Example:
+            >>> node = doc.first_child()
+            >>> raw = node.to_bytes()
+            >>> type(raw)
+            <class 'bytes'>
+        """
+        if self._node.type() == node_null:
+            return b""
+
+        cdef str indent_str
+        if isinstance(indent, int):
+            indent_str = " " * indent
+        else:
+            indent_str = indent
+
+        cdef bytes indent_bytes = indent_str.encode('utf-8')
+        cdef string s = pugi_serialize_node(self._node, indent_bytes)
+        return <bytes>s
+
     @property
     def xml(self):
         """XML representation with default indent (two spaces)."""
-        return self.to_string()    
+        return self.to_string()
         
     def find_mem_id(self, size_t mem_id):
         cdef xml_node node = find_node_by_address(self._node, mem_id)
@@ -1394,3 +1484,32 @@ def parse_file(str file_path, unsigned int options=0xFFFFFFFF):
         return doc
     else:
         raise PygiXMLError(f"Failed to parse XML file: {file_path}")
+
+def parse_buffer(bytes data, unsigned int options=0xFFFFFFFF):
+    """Parse XML from a bytes buffer and return XMLDocument.
+
+    This is the fastest way to parse in-memory XML bytes (e.g. from zipfile
+    extraction). Avoids the decode overhead of parse_string().
+
+    Args:
+        data (bytes): Raw XML bytes
+        options (int, optional): Parse flags (default: PARSE_DEFAULT).
+
+    Returns:
+        XMLDocument: Parsed XML document
+
+    Raises:
+        PygiXMLError: If parsing fails
+
+    Example:
+        >>> import pygixml
+        >>> with open('data.xml', 'rb') as f:
+        ...     doc = pygixml.parse_buffer(f.read())
+        >>> # Fast parse from zip:
+        >>> doc = pygixml.parse_buffer(zip_data, pygixml.PARSE_MINIMAL)
+    """
+    doc = XMLDocument()
+    if doc.load_buffer(data, options):
+        return doc
+    else:
+        raise PygiXMLError("Failed to parse XML buffer")
